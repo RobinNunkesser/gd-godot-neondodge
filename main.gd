@@ -1,5 +1,13 @@
 extends Node3D
 
+const ArcadeNav = preload("res://addons/arcade_ui/arcade_nav.gd")
+const ArcadeMenuShell = preload("res://addons/arcade_ui/arcade_menu_shell.gd")
+const ArcadeNameModal = preload("res://addons/arcade_ui/arcade_name_modal.gd")
+const ArcadePauseOverlay = preload("res://addons/arcade_ui/arcade_pause_overlay.gd")
+const ArcadeMatchOverOverlay = preload("res://addons/arcade_ui/arcade_match_over_overlay.gd")
+const ArcadeLeaderboard = preload("res://addons/arcade_ui/arcade_leaderboard.gd")
+const ArcadeTouchOverlay = preload("res://addons/arcade_ui/arcade_touch_overlay.gd")
+
 # --- Tuning Parameter ---
 const ROAD_WIDTH: float = 14.0
 const ROAD_LENGTH: float = 120.0
@@ -9,11 +17,14 @@ const SPAWN_INTERVAL: float = 0.55
 const MAX_X: float = 5.8
 
 # --- State ---
+var in_lobby: bool = true
 var is_game_over: bool = false
 var score: int = 0
 var time_survived: float = 0.0
 var spawn_timer: float = 0.0
 var shake_time: float = 0.0
+var turbo_mode: bool = false
+var pilot_name: String = "RUNNER"
 
 # --- Node References ---
 var camera: Camera3D
@@ -25,6 +36,18 @@ var game_over_label: Label
 var obstacle_container: Node3D
 var obstacles: Array[Area3D] = []
 
+var ui_canvas: CanvasLayer
+var ui_shell: ArcadeMenuShell
+var ui_speed_btn: Button
+var ui_name_btn: Button
+var ui_lb_btn: Button
+var ui_lb_label: Label
+var ui_pause: ArcadePauseOverlay
+var ui_match_over: ArcadeMatchOverOverlay
+var ui_name_modal: ArcadeNameModal
+var ui_touch: ArcadeTouchOverlay
+var arcade_lb: ArcadeLeaderboard
+
 func _ready() -> void:
 	setup_environment()
 	setup_road()
@@ -33,6 +56,8 @@ func _ready() -> void:
 	obstacle_container = Node3D.new()
 	obstacle_container.name = "ObstacleContainer"
 	add_child(obstacle_container)
+	_setup_arcade_ui()
+	_enter_lobby()
 
 func setup_environment() -> void:
 	# Camera
@@ -156,22 +181,159 @@ func setup_ui() -> void:
 	game_over_label.visible = false
 	canvas_layer.add_child(game_over_label)
 
+func _setup_arcade_ui() -> void:
+	ui_canvas = CanvasLayer.new()
+	ui_canvas.layer = 30
+	add_child(ui_canvas)
+
+	arcade_lb = ArcadeLeaderboard.new("neondodge")
+
+	ui_shell = ArcadeMenuShell.new("NEON DODGE 3D", "High-Speed Cyberpunk Reflexes")
+	ui_shell.set_singleplayer_mode(true, "⚡ TEMPO", "👤 PILOT", "📊 HIGHSCORES")
+	ui_canvas.add_child(ui_shell)
+	ui_shell.start_requested.connect(_start_game)
+
+	ui_speed_btn = Button.new()
+	ui_speed_btn.custom_minimum_size = Vector2(420, 48)
+	ui_speed_btn.pressed.connect(func():
+		turbo_mode = not turbo_mode
+		_update_arena_ui()
+		_update_summary()
+	)
+	ui_shell.arena_box.add_child(ui_speed_btn)
+	ui_shell.wire_subpage_focus(ArcadeMenuShell.Page.ARENA, [ui_speed_btn])
+
+	ui_name_btn = Button.new()
+	ui_name_btn.custom_minimum_size = Vector2(420, 48)
+	ui_name_btn.pressed.connect(func(): ui_name_modal.open(0, pilot_name))
+	ui_shell.match_box.add_child(ui_name_btn)
+	ui_shell.wire_subpage_focus(ArcadeMenuShell.Page.MATCH, [ui_name_btn])
+
+	var lb_row := HBoxContainer.new()
+	lb_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	lb_row.add_theme_constant_override("separation", 12)
+	ui_shell.extra_box.add_child(lb_row)
+	ui_lb_btn = Button.new()
+	ui_lb_btn.text = "REFRESH"
+	ui_lb_btn.custom_minimum_size = Vector2(180, 40)
+	ui_lb_btn.pressed.connect(_refresh_lb)
+	lb_row.add_child(ui_lb_btn)
+	var lb_reset := Button.new()
+	lb_reset.text = "RESET"
+	lb_reset.custom_minimum_size = Vector2(150, 40)
+	lb_reset.pressed.connect(func():
+		arcade_lb.reset_all()
+		_refresh_lb()
+	)
+	lb_row.add_child(lb_reset)
+	ui_lb_label = Label.new()
+	ui_lb_label.custom_minimum_size = Vector2(540, 160)
+	ui_lb_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ui_shell.extra_box.add_child(ui_lb_label)
+	ArcadeNav.wire_row_focus([ui_lb_btn, lb_reset], true)
+	ui_shell.wire_subpage_focus(ArcadeMenuShell.Page.EXTRA, [ui_lb_btn])
+
+	ui_pause = ArcadePauseOverlay.new()
+	ui_canvas.add_child(ui_pause)
+	ui_pause.resumed.connect(func(): get_tree().paused = false)
+	ui_pause.restarted.connect(func():
+		get_tree().paused = false
+		_start_game()
+	)
+	ui_pause.returned_to_lobby.connect(func():
+		get_tree().paused = false
+		_enter_lobby()
+	)
+
+	ui_match_over = ArcadeMatchOverOverlay.new()
+	ui_canvas.add_child(ui_match_over)
+	ui_match_over.rematch_pressed.connect(_start_game)
+	ui_match_over.lobby_pressed.connect(_enter_lobby)
+
+	ui_name_modal = ArcadeNameModal.new()
+	ui_canvas.add_child(ui_name_modal)
+	ui_name_modal.name_confirmed.connect(func(_s: int, new_name: String):
+		pilot_name = new_name
+		_update_match_ui()
+		_update_summary()
+	)
+
+	ui_touch = ArcadeTouchOverlay.new()
+	ui_canvas.add_child(ui_touch)
+	ui_touch.set_gameplay_active(false)
+
+	_update_arena_ui()
+	_update_match_ui()
+	_refresh_lb()
+	_update_summary()
+
+func _update_arena_ui() -> void:
+	if ui_speed_btn:
+		ui_speed_btn.text = "START-TEMPO: %s" % ("TURBO (32 m/s)" if turbo_mode else "NORMAL (24 m/s)")
+
+func _update_match_ui() -> void:
+	if ui_name_btn:
+		ui_name_btn.text = "PILOTNAME: %s (ÄNDERN)" % pilot_name
+
+func _update_summary() -> void:
+	if ui_shell:
+		ui_shell.set_summary("Pilot: %s | Tempo: %s" % [pilot_name, "Turbo" if turbo_mode else "Normal"])
+
+func _refresh_lb() -> void:
+	if ui_lb_label and arcade_lb:
+		ui_lb_label.text = arcade_lb.format_table("Score", 8)
+
+func _enter_lobby() -> void:
+	in_lobby = true
+	if ui_match_over:
+		ui_match_over.visible = false
+	if ui_touch:
+		ui_touch.set_gameplay_active(false)
+	if ui_shell:
+		ui_shell.visible = true
+		ui_shell.show_page(ArcadeMenuShell.Page.MAIN)
+
+func _start_game() -> void:
+	in_lobby = false
+	if ui_shell:
+		ui_shell.visible = false
+	if ui_match_over:
+		ui_match_over.visible = false
+	if ui_touch:
+		ui_touch.set_gameplay_active(true)
+	restart_game()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not in_lobby and not is_game_over and event.is_action_pressed("ui_cancel"):
+		get_tree().paused = true
+		if ui_pause:
+			ui_pause.open()
+
 func _process(delta: float) -> void:
+	if in_lobby:
+		return
 	if is_game_over:
-		if Input.is_action_just_pressed("ui_accept") or Input.is_key_pressed(KEY_R):
-			restart_game()
 		return
 
 	time_survived += delta
+	var base_spd := 32.0 if turbo_mode else BASE_OBSTACLE_SPEED
 	score = int(time_survived * 10.0)
-	score_label.text = "SCORE: %d  |  ZEIT: %.1fs  |  SPEED: %.0f m/s" % [score, time_survived, BASE_OBSTACLE_SPEED]
+	score_label.text = "SCORE: %d  |  ZEIT: %.1fs  |  SPEED: %.0f m/s" % [score, time_survived, base_spd]
 
-	# Player Movement
+	# Player Movement (Tastatur + Gamepad)
 	var dir: float = 0.0
 	if Input.is_key_pressed(KEY_A) or Input.is_action_pressed("ui_left"):
 		dir -= 1.0
 	if Input.is_key_pressed(KEY_D) or Input.is_action_pressed("ui_right"):
 		dir += 1.0
+	if absf(dir) < 0.05 and Input.get_connected_joypads().size() > 0:
+		var jx := Input.get_joy_axis(0, JOY_AXIS_LEFT_X)
+		if absf(jx) >= 0.2:
+			dir = clampf(jx, -1.0, 1.0)
+		elif Input.is_joy_button_pressed(0, JOY_BUTTON_DPAD_LEFT):
+			dir = -1.0
+		elif Input.is_joy_button_pressed(0, JOY_BUTTON_DPAD_RIGHT):
+			dir = 1.0
 
 	player.position.x = clamp(player.position.x + dir * PLAYER_SPEED * delta, -MAX_X, MAX_X)
 	# Dynamic roll banking
@@ -185,7 +347,7 @@ func _process(delta: float) -> void:
 		spawn_obstacle()
 
 	# Update Obstacles
-	var current_speed = BASE_OBSTACLE_SPEED + (time_survived * 0.4)
+	var current_speed = base_spd + (time_survived * 0.4)
 	for i in range(obstacles.size() - 1, -1, -1):
 		var obs = obstacles[i]
 		obs.position.z += current_speed * delta
@@ -247,7 +409,13 @@ func spawn_obstacle() -> void:
 func trigger_game_over() -> void:
 	is_game_over = true
 	shake_time = 0.4
-	game_over_label.visible = true
+	if ui_touch:
+		ui_touch.set_gameplay_active(false)
+	if arcade_lb:
+		arcade_lb.record_match([pilot_name], [pilot_name] if score > 0 else [], false, {pilot_name: score})
+		_refresh_lb()
+	if ui_match_over:
+		ui_match_over.open("💥 GAME OVER 💥", "Pilot: %s — Score: %d (%.1fs)" % [pilot_name, score, time_survived])
 
 func restart_game() -> void:
 	is_game_over = false
