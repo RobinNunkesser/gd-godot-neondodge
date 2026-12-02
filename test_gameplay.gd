@@ -27,5 +27,23 @@ func _init() -> void:
 	assert(main_scene.player.position.x == start_x + 2.0, "Spieler-Bewegung muss funktionieren")
 	print("✓ Spieler-Position & Translation erfolgreich getestet")
 
+	main_scene.arcade_lb = load("res://addons/arcade_ui/arcade_rankings.gd").new("test_neon_%d" % Time.get_ticks_usec())
+	main_scene.pilot_name = "Test Pilot"
+	main_scene.score = 123
+	main_scene.time_survived = 12.5
+	main_scene.trigger_game_over()
+	main_scene.trigger_game_over()
+	main_scene.restart_game()
+	main_scene.score = 77
+	main_scene.time_survived = 7.0
+	main_scene.trigger_game_over()
+	var entries: Array = main_scene.arcade_lb.get_entries("score", true)
+	var ok: bool = entries.size() == 1 and entries[0]["stats"]["score"] == 200 and entries[0]["stats"]["seconds"] == 19 and entries[0]["stats"]["matches"] == 2
+	main_scene.arcade_lb.reset_all()
+	if not ok:
+		push_error("Ranking must record each game over exactly once and accumulate runs.")
+		quit(1)
+		return
+
 	print(">>> ALL TESTS PASSED! Godot PoC ist 100% lauffähig!")
 	quit(0)

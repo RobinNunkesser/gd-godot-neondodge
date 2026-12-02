@@ -1,5 +1,7 @@
 # NeonDodge 3D (Godot 4)
 
+Die Arcade-Ansichten zeigen einzelne Highscores und eine ewige Rangliste nach Punkten mit Überlebenszeit. Beide beginnen neu; alte Daten bleiben erhalten.
+
 > **Didaktisches Showcase-Projekt:** Interaktive Grafikanwendungen (IGA)  
 > **Technologie:** Godot 4.x (Forward+ / Mobile), GDScript 2.0  
 > **Kategorie:** `artifacts/consumers/education/gd-godot-neondodge`
